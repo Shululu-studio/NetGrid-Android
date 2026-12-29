@@ -32,7 +32,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.dp
 import com.shululutechhub.netgrid.ui.screens.AnalyticsScreen
 import com.shululutechhub.netgrid.ui.screens.DevicesScreen
 import com.shululutechhub.netgrid.ui.screens.OverviewScreen
@@ -60,10 +59,10 @@ class MainActivity : ComponentActivity() {
         val previousCrash = crashPrefs.getString("last_crash", null)
 
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { _, throwable ->
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             val stack = throwable.stackTraceToString().take(3000)
             crashPrefs.edit().putString("last_crash", stack).commit()
-            defaultHandler?.uncaughtException(Thread.currentThread(), throwable)
+            defaultHandler?.uncaughtException(thread, throwable)
         }
 
         if (!previousCrash.isNullOrBlank()) {
@@ -115,6 +114,7 @@ private fun NetGridApp(viewModel: NetGridViewModel) {
         permissionLauncher.launch(
             arrayOf(
                 Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
                 Manifest.permission.READ_PHONE_STATE
             )
         )
