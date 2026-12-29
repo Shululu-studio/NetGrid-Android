@@ -27,7 +27,7 @@ class IspAndTelemetryEngine(private val context: Context) {
 
     suspend fun getIspInfo(forceRefresh: Boolean = false): IspInfo = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        if (!forceRefresh && cachedIsp != null && (now - lastFetchMs) < 5 * 60 * 1000L) {
+        if (!forceRefresh && cachedIsp != null && (now - lastFetchMs) < 3 * 60 * 1000L) {
             return@withContext cachedIsp!!
         }
 
@@ -46,7 +46,10 @@ class IspAndTelemetryEngine(private val context: Context) {
                     val city = json.optString("city", "—")
                     val country = json.optString("country", "Tanzania")
                     val combined = "$isp $org $asn".trim()
-                    val (displayName, code) = identifyTanzanianIsp(combined, isp)
+                    val (displayName, code, domain) = identifyIspAndDomain(combined, isp)
+                    val logoUrl = if (domain.isNotBlank()) {
+                        "https://www.google.com/s2/favicons?sz=128&domain=$domain"
+                    } else ""
 
                     val info = IspInfo(
                         isOnline = true,
@@ -55,7 +58,8 @@ class IspAndTelemetryEngine(private val context: Context) {
                         rawOrg = combined,
                         city = city,
                         country = country,
-                        ispCode = code
+                        ispCode = code,
+                        logoUrl = logoUrl
                     )
                     cachedIsp = info
                     lastFetchMs = now
@@ -71,22 +75,42 @@ class IspAndTelemetryEngine(private val context: Context) {
         isOnline = false,
         publicIp = "—",
         displayName = "Offline / Local",
-        ispCode = "DEFAULT"
+        ispCode = "DEFAULT",
+        logoUrl = ""
     )
 
-    private fun identifyTanzanianIsp(combined: String, fallback: String): Pair<String, String> {
+    private fun identifyIspAndDomain(combined: String, fallback: String): Triple<String, String, String> {
         val t = combined.lowercase(Locale.US)
         return when {
-            t.contains("ttcl") || t.contains("tanzania telecommunications") -> "TTCL" to "TTCL"
-            t.contains("vodacom") -> "Vodacom" to "VODACOM"
-            t.contains("mic tanzania") || t.contains("tigo") || t.contains("yas") || t.contains("honora") -> "Yas" to "YAS"
-            t.contains("viettel") || t.contains("halotel") -> "Halotel" to "HALOTEL"
-            t.contains("airtel") || t.contains("celtel") -> "Airtel" to "AIRTEL"
-            t.contains("zantel") || t.contains("zanzibar telecom") -> "Zantel" to "ZANTEL"
-            t.contains("liquid") || t.contains("raha") -> "Liquid / Raha" to "LIQUID"
-            t.contains("simbanet") -> "SimbaNet" to "SIMBANET"
-            t.contains("starlink") || t.contains("spacex") -> "Starlink" to "STARLINK"
-            else -> (fallback.ifBlank { "Unknown ISP" }) to "DEFAULT"
+            t.contains("ttcl") || t.contains("tanzania telecommunications") ->
+                Triple("TTCL", "TTCL", "ttcl.co.tz")
+            t.contains("vodacom") ->
+                Triple("Vodacom", "VODACOM", "vodacom.co.tz")
+            t.contains("mic tanzania") || t.contains("tigo") || t.contains("yas") || t.contains("honora") ->
+                Triple("Yas", "YAS", "yas.co.tz")
+            t.contains("viettel") || t.contains("halotel") ->
+                Triple("Halotel", "HALOTEL", "halotel.co.tz")
+            t.contains("airtel") || t.contains("celtel") ->
+                Triple("Airtel", "AIRTEL", "airtel.co.tz")
+            t.contains("zantel") || t.contains("zanzibar telecom") ->
+                Triple("Zantel", "ZANTEL", "zantel.co.tz")
+            t.contains("liquid") || t.contains("raha") ->
+                Triple("Liquid / Raha", "LIQUID", "liquid.tech")
+            t.contains("simbanet") ->
+                Triple("SimbaNet", "SIMBANET", "simbanet.co.tz")
+            t.contains("starlink") || t.contains("spacex") ->
+                Triple("Starlink", "STARLINK", "starlink.com")
+            t.contains("safaricom") ->
+                Triple("Safaricom", "SAFARICOM", "safaricom.co.ke")
+            t.contains("mtn") ->
+                Triple("MTN", "MTN", "mtn.com")
+            else -> {
+                val cleanName = fallback.ifBlank { "Unknown ISP" }
+                val guessDomain = cleanName.lowercase(Locale.US)
+                    .replace(Regex("[^a-z0-9]"), "")
+                    .let { if (it.length >= 3) "$it.com" else "" }
+                Triple(cleanName, "DEFAULT", guessDomain)
+            }
         }
     }
 
