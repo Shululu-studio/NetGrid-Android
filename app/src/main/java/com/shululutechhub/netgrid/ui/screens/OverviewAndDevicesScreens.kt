@@ -16,9 +16,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.shululutechhub.netgrid.models.LanDevice
 import com.shululutechhub.netgrid.models.NetworkQualityTier
 import com.shululutechhub.netgrid.ui.theme.*
@@ -44,33 +47,34 @@ fun OverviewScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(vertical = 14.dp)
     ) {
-        // Header
+        // Centered Router Name Header (No App Name, No Refresh Button)
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(
-                        text = "NetGrid",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = NgTextPrimary
-                    )
-                    Text(
-                        text = state.wifiFactors.ssid,
-                        fontSize = 13.sp,
-                        color = NgTextSecondary
-                    )
-                }
-                IconButton(onClick = onRefresh) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = NgQualityExcellent)
-                }
+                Icon(
+                    imageVector = Icons.Default.Wifi,
+                    contentDescription = "Wi-Fi",
+                    tint = NgQualityGood,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = state.wifiFactors.ssid,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = NgTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
-        // Network Topology Card (ISP -> Router -> Phone)
+        // Network Topology Card (Real ISP Logo -> Router -> Phone)
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = NgSurface),
@@ -85,11 +89,21 @@ fun OverviewScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // ISP Node
+                        // ISP Node with Real Logo
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
-                            IspLogoBadge(state.ispInfo.ispCode, state.ispInfo.displayName)
+                            IspLogoBadge(
+                                code = state.ispInfo.ispCode,
+                                logoUrl = state.ispInfo.logoUrl
+                            )
                             Spacer(Modifier.height(6.dp))
-                            Text(state.ispInfo.displayName, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
+                            Text(
+                                text = state.ispInfo.displayName,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = NgTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             Text(state.ispInfo.publicIp, fontSize = 10.sp, color = NgTextMuted)
                         }
 
@@ -258,7 +272,7 @@ fun OverviewScreen(
 }
 
 @Composable
-private fun IspLogoBadge(code: String, name: String) {
+private fun IspLogoBadge(code: String, logoUrl: String) {
     val bg = when (code) {
         "TTCL" -> Color(0xFF1D4ED8)
         "VODACOM" -> Color(0xFFDC2626)
@@ -270,20 +284,29 @@ private fun IspLogoBadge(code: String, name: String) {
         else -> NgElevated
     }
     val textColor = if (code == "YAS") Color.Black else Color.White
-    val shortLabel = when (code) {
-        "DEFAULT" -> "ISP"
-        else -> code.take(4)
-    }
+    val shortLabel = if (code == "DEFAULT") "ISP" else code.take(4)
 
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(46.dp)
             .clip(CircleShape)
-            .background(bg)
-            .border(1.5.dp, Color.White.copy(alpha = 0.25f), CircleShape),
+            .background(if (logoUrl.isNotBlank()) Color.White else bg)
+            .border(1.5.dp, NgBorder, CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        Text(shortLabel, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = textColor)
+        if (logoUrl.isNotBlank()) {
+            AsyncImage(
+                model = logoUrl,
+                contentDescription = code,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(6.dp)
+                    .clip(CircleShape)
+            )
+        } else {
+            Text(shortLabel, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = textColor)
+        }
     }
 }
 
