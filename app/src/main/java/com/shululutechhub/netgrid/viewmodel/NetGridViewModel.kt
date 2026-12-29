@@ -7,6 +7,7 @@ import com.shululutechhub.netgrid.engine.LocalLanScanner
 import com.shululutechhub.netgrid.engine.RealSpeedTestEngine
 import com.shululutechhub.netgrid.models.*
 import com.shululutechhub.netgrid.network.NetGridApiClient
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,7 +44,11 @@ class NetGridViewModel(context: Context) {
     private val telemetryEngine = IspAndTelemetryEngine(context)
     private val lanScanner = LocalLanScanner()
     private val apiClient = NetGridApiClient()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    private val errorHandler = CoroutineExceptionHandler { _, throwable ->
+        _uiState.update { it.copy(isScanningLan = false, statusMessage = "Notice: ${throwable.message}") }
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + errorHandler)
 
     private val _uiState = MutableStateFlow(
         NetGridUiState(
@@ -58,11 +63,6 @@ class NetGridViewModel(context: Context) {
     init {
         refreshLocalTelemetry(forceIsp = true)
         startAutoRefresh()
-        if (_uiState.value.isPaired) {
-            syncAgentStatus()
-        } else {
-            scanLocalDevices()
-        }
     }
 
     private fun startAutoRefresh() {
@@ -70,43 +70,56 @@ class NetGridViewModel(context: Context) {
             var lastSsid = ""
             while (isActive) {
                 delay(4000L)
-                val wifi = telemetryEngine.readWifiFactors()
-                val cell = telemetryEngine.readCellularFactors()
-                _uiState.update { it.copy(wifiFactors = wifi, cellularFactors = cell) }
+                try {
+                    val wifi = telemetryEngine.readWifiFactors()
+                    val cell = telemetryEngine.readCellularFactors()
+                    _uiState.update { it.copy(wifiFactors = wifi, cellularFactors = cell) }
 
-                val networkChanged = wifi.ssid != lastSsid && lastSsid.isNotEmpty()
-                lastSsid = wifi.ssid
-                if (networkChanged || !_uiState.value.ispInfo.isOnline) {
-                    val isp = telemetryEngine.getIspInfo(forceRefresh = true)
-                    _uiState.update { it.copy(ispInfo = isp) }
+                    val networkChanged = wifi.ssid != lastSsid && lastSsid.isNotEmpty()
+                    lastSsid = wifi.ssid
+                    if (networkChanged || !_uiState.value.ispInfo.isOnline) {
+                        val isp = telemetryEngine.getIspInfo(forceRefresh = true)
+                        _uiState.update { it.copy(ispInfo = isp) }
+                    }
+                } catch (_: Exception) {
                 }
             }
         }
     }
 
     fun refreshLocalTelemetry(forceIsp: Boolean = false) {
-        val wifi = telemetryEngine.readWifiFactors()
-        val cell = telemetryEngine.readCellularFactors()
-        _uiState.update { it.copy(wifiFactors = wifi, cellularFactors = cell) }
+        try {
+            val wifi = telemetryEngine.readWifiFactors()
+            val cell = telemetryEngine.readCellularFactors()
+            _uiState.update { it.copy(wifiFactors = wifi, cellularFactors = cell) }
+        } catch (_: Exception) {
+        }
 
         scope.launch {
-            val isp = telemetryEngine.getIspInfo(forceRefresh = forceIsp)
-            _uiState.update { it.copy(ispInfo = isp) }
+            try {
+                val isp = telemetryEngine.getIspInfo(forceRefresh = forceIsp)
+                _uiState.update { it.copy(ispInfo = isp) }
+            } catch (_: Exception) {
+            }
         }
     }
 
     fun scanLocalDevices() {
         if (_uiState.value.isScanningLan) return
-        val wifi = telemetryEngine.readWifiFactors()
-        _uiState.update { it.copy(wifiFactors = wifi, isScanningLan = true, statusMessage = "Scanning local Wi-Fi...") }
         scope.launch {
-            val found = lanScanner.scanSubnet(wifi.localIp, wifi.gatewayIp)
-            _uiState.update {
-                it.copy(
-                    devices = found,
-                    isScanningLan = false,
-                    statusMessage = "Found ${found.size} devices on Wi-Fi"
-                )
+            try {
+                val wifi = telemetryEngine.readWifiFactors()
+                _uiState.update { it.copy(wifiFactors = wifi, isScanningLan = true, statusMessage = "Scanning local Wi-Fi...") }
+                val found = lanScanner.scanSubnet(wifi.localIp, wifi.gatewayIp)
+                _uiState.update {
+                    it.copy(
+                        devices = found,
+                        isScanningLan = false,
+                        statusMessage = "Found ${found.size} devices on Wi-Fi"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isScanningLan = false, statusMessage = "Scan error: ${e.message}") }
             }
         }
     }
@@ -122,14 +135,23 @@ class NetGridViewModel(context: Context) {
     fun startSpeedTest() {
         if (_uiState.value.speedProgress.isRunning) return
         scope.launch {
-            val result = speedEngine.runSpeedTest { progress ->
-                _uiState.update { it.copy(speedProgress = progress) }
-            }
-            _uiState.update { state ->
-                state.copy(
-                    lastSpeedResult = result,
-                    speedHistory = (listOf(result) + state.speedHistory).take(20)
-                )
+            try {
+                val result = speedEngine.runSpeedTest { progress ->
+                    _uiState.update { it.copy(speedProgress = progress) }
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        lastSpeedResult = result,
+                        speedHistory = (listOf(result) + state.speedHistory).take(20)
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        speedProgress = SpeedTestProgress(isRunning = false),
+                        statusMessage = "Speed test error: ${e.message}"
+                    )
+                }
             }
         }
     }
@@ -204,7 +226,6 @@ class NetGridViewModel(context: Context) {
                     statusMessage = "Unpaired from NetGrid Agent"
                 )
             }
-            scanLocalDevices()
         }
     }
 
