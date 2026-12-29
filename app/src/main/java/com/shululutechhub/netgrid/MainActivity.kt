@@ -22,8 +22,7 @@ private enum class NetGridTab(val label: String, val icon: ImageVector) {
     Overview("Overview", Icons.Default.Speed),
     Devices("Devices", Icons.Default.Devices),
     Analytics("Analytics", Icons.Default.BarChart),
-    Pairing("Pairing", Icons.Default.Link),
-    Settings("Settings", Icons.Default.Settings)
+    Pairing("Pairing", Icons.Default.Link)
 }
 
 class MainActivity : ComponentActivity() {
@@ -95,11 +94,6 @@ class MainActivity : ComponentActivity() {
                                 onStartPairing = { viewModel.startPairing() },
                                 onSyncStatus = { viewModel.syncAgentStatus() },
                                 onUnpair = { viewModel.unpair() }
-                            )
-                            NetGridTab.Settings -> SettingsScreen(
-                                state = state,
-                                onBlockModeChange = { viewModel.setDefaultBlockMode(it) },
-                                onClearHistory = { viewModel.clearSpeedHistory() }
                             )
                         }
                     }
