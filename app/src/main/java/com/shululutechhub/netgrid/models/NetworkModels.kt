@@ -44,7 +44,8 @@ data class IspInfo(
     val rawOrg: String = "",
     val city: String = "—",
     val country: String = "Tanzania",
-    val ispCode: String = "DEFAULT"
+    val ispCode: String = "DEFAULT",
+    val logoUrl: String = ""
 )
 
 @Serializable
@@ -89,8 +90,8 @@ data class LanDevice(
     val name: String,
     val brand: String = "Unknown",
     val type: String = "Other",
-    val status: String = "Online", // Online, Limited, Blocked, Offline
-    val blockMode: String = "None", // None, InstantArp, RouterMac
+    val status: String = "Online",
+    val blockMode: String = "None",
     val firstSeenUtc: String = "Just now",
     val lastSeenUtc: String = "Just now",
     val rxBytes: Long = 0,
@@ -137,7 +138,7 @@ data class PairingCompleteResponse(
 
 @Serializable
 data class BlockDeviceRequest(
-    val mode: String = "InstantArp" // InstantArp or RouterMac
+    val mode: String = "InstantArp"
 )
 
 @Serializable
