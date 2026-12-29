@@ -3,6 +3,7 @@ package com.shululutechhub.netgrid.viewmodel
 import android.content.Context
 import android.os.Build
 import com.shululutechhub.netgrid.engine.IspAndTelemetryEngine
+import com.shululutechhub.netgrid.engine.LocalLanScanner
 import com.shululutechhub.netgrid.engine.RealSpeedTestEngine
 import com.shululutechhub.netgrid.models.*
 import com.shululutechhub.netgrid.network.NetGridApiClient
@@ -25,6 +26,7 @@ data class NetGridUiState(
     val lastSpeedResult: SpeedTestResult? = null,
     val speedHistory: List<SpeedTestResult> = emptyList(),
     val devices: List<LanDevice> = emptyList(),
+    val isScanningLan: Boolean = false,
     val agentEndpoint: String = "http://192.168.1.29:5050",
     val pairingCodeInput: String = "",
     val authToken: String? = null,
@@ -39,6 +41,7 @@ class NetGridViewModel(context: Context) {
     private val prefs = context.getSharedPreferences("netgrid_prefs", Context.MODE_PRIVATE)
     private val speedEngine = RealSpeedTestEngine()
     private val telemetryEngine = IspAndTelemetryEngine(context)
+    private val lanScanner = LocalLanScanner()
     private val apiClient = NetGridApiClient()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -57,6 +60,8 @@ class NetGridViewModel(context: Context) {
         startAutoRefresh()
         if (_uiState.value.isPaired) {
             syncAgentStatus()
+        } else {
+            scanLocalDevices()
         }
     }
 
@@ -87,6 +92,30 @@ class NetGridViewModel(context: Context) {
         scope.launch {
             val isp = telemetryEngine.getIspInfo(forceRefresh = forceIsp)
             _uiState.update { it.copy(ispInfo = isp) }
+        }
+    }
+
+    fun scanLocalDevices() {
+        if (_uiState.value.isScanningLan) return
+        val wifi = telemetryEngine.readWifiFactors()
+        _uiState.update { it.copy(wifiFactors = wifi, isScanningLan = true, statusMessage = "Scanning local Wi-Fi...") }
+        scope.launch {
+            val found = lanScanner.scanSubnet(wifi.localIp, wifi.gatewayIp)
+            _uiState.update {
+                it.copy(
+                    devices = found,
+                    isScanningLan = false,
+                    statusMessage = "Found ${found.size} devices on Wi-Fi"
+                )
+            }
+        }
+    }
+
+    fun refreshDevices() {
+        if (_uiState.value.isPaired) {
+            syncAgentStatus()
+        } else {
+            scanLocalDevices()
         }
     }
 
@@ -172,10 +201,10 @@ class NetGridViewModel(context: Context) {
                     authToken = null,
                     isPaired = false,
                     agentStatus = null,
-                    devices = emptyList(),
                     statusMessage = "Unpaired from NetGrid Agent"
                 )
             }
+            scanLocalDevices()
         }
     }
 
@@ -200,6 +229,7 @@ class NetGridViewModel(context: Context) {
 
     fun blockDevice(mac: String, mode: String = _uiState.value.defaultBlockMode) {
         val state = _uiState.value
+        if (!state.isPaired) return
         scope.launch {
             apiClient.blockDevice(state.agentEndpoint, state.authToken, mac, mode)
                 .onSuccess {
@@ -220,6 +250,7 @@ class NetGridViewModel(context: Context) {
 
     fun unblockDevice(mac: String) {
         val state = _uiState.value
+        if (!state.isPaired) return
         scope.launch {
             apiClient.allowDevice(state.agentEndpoint, state.authToken, mac)
                 .onSuccess {
