@@ -9,10 +9,12 @@ import com.shululutechhub.netgrid.network.NetGridApiClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class NetGridUiState(
@@ -51,9 +53,29 @@ class NetGridViewModel(context: Context) {
     val uiState: StateFlow<NetGridUiState> = _uiState.asStateFlow()
 
     init {
-        refreshLocalTelemetry()
+        refreshLocalTelemetry(forceIsp = true)
+        startAutoRefresh()
         if (_uiState.value.isPaired) {
             syncAgentStatus()
+        }
+    }
+
+    private fun startAutoRefresh() {
+        scope.launch {
+            var lastSsid = ""
+            while (isActive) {
+                delay(4000L)
+                val wifi = telemetryEngine.readWifiFactors()
+                val cell = telemetryEngine.readCellularFactors()
+                _uiState.update { it.copy(wifiFactors = wifi, cellularFactors = cell) }
+
+                val networkChanged = wifi.ssid != lastSsid && lastSsid.isNotEmpty()
+                lastSsid = wifi.ssid
+                if (networkChanged || !_uiState.value.ispInfo.isOnline) {
+                    val isp = telemetryEngine.getIspInfo(forceRefresh = true)
+                    _uiState.update { it.copy(ispInfo = isp) }
+                }
+            }
         }
     }
 
