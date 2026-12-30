@@ -1,6 +1,8 @@
 package com.shululutechhub.netgrid.engine
 
-import com.shululutechhub.netgrid.models.LanDevice
+import android.content.Context
+import android.content.SharedPreferences
+import com.shululutechhub.netgrid.model.LanDevice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -12,56 +14,43 @@ import java.net.Socket
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
-class LocalLanScanner {
+class LocalLanScanner(private val context: Context? = null) {
+    private val prefs: SharedPreferences? =
+        context?.getSharedPreferences("netgrid_device_registry", Context.MODE_PRIVATE)
 
     suspend fun scanSubnet(localIp: String, gatewayIp: String): List<LanDevice> = withContext(Dispatchers.IO) {
-        val baseIp = if (localIp.contains(".")) localIp else gatewayIp
-        val parts = baseIp.split(".")
-        if (parts.size != 4) return@withContext emptyList()
+        if (!localIp.contains(".") || localIp == "0.0.0.0") return@withContext emptyList()
+        val prefix = localIp.substringBeforeLast(".")
+        val sdf = SimpleDateFormat("HH:mm:ss", Locale.US).apply {
+            timeZone = TimeZone.getDefault()
+        }
+        val nowTime = sdf.format(Date())
 
-        val prefix = "${parts[0]}.${parts[1]}.${parts[2]}"
-        val nowTime = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-        val found = mutableListOf<LanDevice>()
-
-        // Scan 1..254 in parallel chunks of 32 for fast discovery
-        val allHosts = (1..254).map { "$prefix.$it" }
-        allHosts.chunked(32).forEach { chunk ->
-            val results = coroutineScope {
+        val candidates = (1..254).map { "$prefix.$it" }
+        val results = coroutineScope {
+            candidates.chunked(32).flatMap { chunk ->
                 chunk.map { ip ->
-                    async(Dispatchers.IO) {
+                    async {
                         probeHost(ip, localIp, gatewayIp, nowTime)
                     }
                 }.awaitAll()
             }
-            found.addAll(results.filterNotNull())
         }
-
-        found.sortedBy { it.ip.substringAfterLast(".").toIntOrNull() ?: 999 }
+        results.filterNotNull().sortedBy { it.ip.substringAfterLast(".").toIntOrNull() ?: 999 }
     }
 
     private fun probeHost(ip: String, localIp: String, gatewayIp: String, nowTime: String): LanDevice? {
-        if (ip == localIp) {
-            return LanDevice(
-                mac = "LOCAL-PHONE",
-                ip = ip,
-                name = "This Phone (${android.os.Build.MODEL})",
-                brand = android.os.Build.MANUFACTURER,
-                type = "Mobile",
-                status = "Online",
-                firstSeenUtc = nowTime,
-                lastSeenUtc = nowTime
-            )
-        }
-
-        val reachable = try {
-            val addr = InetAddress.getByName(ip)
-            addr.isReachable(280) || checkCommonPorts(ip)
+        val isLocal = ip == localIp
+        val openPort = if (isLocal) null else findOpenPort(ip)
+        val reachable = isLocal || openPort != null || try {
+            InetAddress.getByName(ip).isReachable(180)
         } catch (_: Exception) {
             false
         }
 
-        if (!reachable && ip != gatewayIp) return null
+        if (!reachable) return null
 
         val hostName = try {
             val resolved = InetAddress.getByName(ip).canonicalHostName
@@ -71,17 +60,25 @@ class LocalLanScanner {
         }
 
         val isGateway = ip == gatewayIp
-        val displayName = when {
-            isGateway -> hostName ?: "Wi-Fi Router / Gateway"
-            hostName != null -> hostName
-            else -> "Device $ip"
+        val cachedName = prefs?.getString("name_$ip", null)
+        val displayName = resolveFriendlyName(ip, hostName, isGateway, openPort, cachedName)
+        if (displayName != "Device $ip") {
+            prefs?.edit()?.putString("name_$ip", displayName)?.apply()
+        }
+
+        val firstSeenKey = "first_seen_$ip"
+        val firstSeenUtc = prefs?.getString(firstSeenKey, null) ?: nowTime.also {
+            prefs?.edit()?.putString(firstSeenKey, it)?.apply()
         }
 
         val deviceType = when {
             isGateway -> "Router"
-            displayName.contains("phone", true) || displayName.contains("android", true) || displayName.contains("iphone", true) -> "Mobile"
-            displayName.contains("desktop", true) || displayName.contains("pc", true) -> "Desktop"
-            displayName.contains("laptop", true) || displayName.contains("macbook", true) -> "Laptop"
+            displayName.contains("iPhone", true) || displayName.contains("Apple", true) ||
+                displayName.contains("Phone", true) || displayName.contains("Galaxy", true) ||
+                displayName.contains("Android", true) -> "Mobile"
+            displayName.contains("Windows", true) || displayName.contains("Desktop", true) ||
+                displayName.contains("PC", true) -> "Desktop"
+            displayName.contains("Laptop", true) || displayName.contains("MacBook", true) -> "Laptop"
             else -> "Other"
         }
 
@@ -92,22 +89,45 @@ class LocalLanScanner {
             brand = if (isGateway) "Gateway" else "LAN Host",
             type = deviceType,
             status = "Online",
-            firstSeenUtc = nowTime,
+            firstSeenUtc = firstSeenUtc,
             lastSeenUtc = nowTime
         )
     }
 
-    private fun checkCommonPorts(ip: String): Boolean {
-        val ports = intArrayOf(80, 443, 53, 445, 5050, 8080, 62078)
+    private fun resolveFriendlyName(
+        ip: String,
+        hostName: String?,
+        isGateway: Boolean,
+        openPort: Int?,
+        cachedName: String?
+    ): String {
+        if (isGateway) return hostName ?: "Router Gateway"
+        val lower = hostName?.lowercase(Locale.US).orEmpty()
+        return when {
+            lower.contains("iphone") || lower.contains("apple") || lower.contains("ipad") || openPort == 62078 ->
+                "iPhone / Apple"
+            lower.contains("infinix") -> "Infinix Phone"
+            lower.contains("tecno") -> "TECNO Phone"
+            lower.contains("samsung") || lower.contains("galaxy") -> "Samsung Galaxy"
+            lower.contains("windows") || lower.contains("desktop") || lower.contains("pc") || openPort == 445 ->
+                "Windows PC"
+            !hostName.isNullOrBlank() -> hostName
+            !cachedName.isNullOrBlank() -> cachedName
+            else -> "Device $ip"
+        }
+    }
+
+    private fun findOpenPort(ip: String): Int? {
+        val ports = intArrayOf(62078, 445, 80, 443, 53, 5050, 8080)
         for (port in ports) {
             try {
                 Socket().use { socket ->
                     socket.connect(InetSocketAddress(ip, port), 120)
-                    return true
+                    return port
                 }
             } catch (_: Exception) {
             }
         }
-        return false
+        return null
     }
 }
