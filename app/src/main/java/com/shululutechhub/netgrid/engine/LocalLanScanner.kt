@@ -2,7 +2,7 @@ package com.shululutechhub.netgrid.engine
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.shululutechhub.netgrid.model.LanDevice
+import com.shululutechhub.netgrid.models.LanDevice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
