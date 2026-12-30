@@ -42,7 +42,7 @@ class NetGridViewModel(context: Context) {
     private val prefs = context.getSharedPreferences("netgrid_prefs", Context.MODE_PRIVATE)
     private val speedEngine = RealSpeedTestEngine()
     private val telemetryEngine = IspAndTelemetryEngine(context)
-    private val lanScanner = LocalLanScanner()
+    private val lanScanner = LocalLanScanner(appContext)
     private val apiClient = NetGridApiClient()
 
     private val errorHandler = CoroutineExceptionHandler { _, throwable ->
