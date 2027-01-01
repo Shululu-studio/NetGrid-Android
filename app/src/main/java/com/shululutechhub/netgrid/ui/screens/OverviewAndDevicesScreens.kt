@@ -2,9 +2,11 @@ package com.shululutechhub.netgrid.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,11 +26,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import com.shululutechhub.netgrid.models.LanDevice
 import com.shululutechhub.netgrid.models.NetworkQualityTier
 import com.shululutechhub.netgrid.ui.theme.*
+import com.shululutechhub.netgrid.utils.DeviceIdentificationEngine
+import com.shululutechhub.netgrid.utils.DeviceIdentityRegistry
+import com.shululutechhub.netgrid.utils.NetGridSessionCache
+import com.shululutechhub.netgrid.utils.getCustomDeviceName
+import com.shululutechhub.netgrid.utils.saveCustomDeviceName
 import com.shululutechhub.netgrid.viewmodel.NetGridUiState
+import kotlinx.coroutines.launch
 
 @Composable
 fun OverviewScreen(
@@ -42,6 +51,13 @@ fun OverviewScreen(
     else if (speed != null) NetworkQualityTier.evaluateSpeed(speed.downloadMbps, speed.pingMs)
     else if (state.ispInfo.isOnline) NetworkQualityTier.Good else NetworkQualityTier.Poor
 
+    val isWifiConnected = state.wifiFactors.localIp.contains(".") &&
+        state.wifiFactors.ssid.isNotBlank() &&
+        !state.wifiFactors.ssid.equals("Not Connected", ignoreCase = true) &&
+        !state.wifiFactors.ssid.equals("<unknown ssid>", ignoreCase = true)
+
+    var selectedTopologyNode by remember { mutableStateOf<String?>(null) }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -50,7 +66,7 @@ fun OverviewScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(vertical = 14.dp)
     ) {
-        // Centered Router Name Header
+        // Centered Router / Network Name Header
         item {
             Row(
                 modifier = Modifier
@@ -60,14 +76,14 @@ fun OverviewScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.Default.Wifi,
-                    contentDescription = "Wi-Fi",
+                    imageVector = if (isWifiConnected) Icons.Default.Wifi else Icons.Default.Public,
+                    contentDescription = "Network",
                     tint = NgQualityGood,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = state.wifiFactors.ssid,
+                    text = if (isWifiConnected) state.wifiFactors.ssid else state.cellularFactors.carrierName.ifBlank { "Mobile Data" },
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = NgTextPrimary,
@@ -77,7 +93,7 @@ fun OverviewScreen(
             }
         }
 
-        // Network Topology Card (Real ISP Logo -> Router -> Phone)
+        // Network Topology Card (Wi-Fi: ISP -> Router -> Phone | Mobile Data: Globe -> Phone)
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = NgSurface),
@@ -85,61 +101,112 @@ fun OverviewScreen(
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    Text("Network Topology", fontSize = 13.sp, color = NgTextSecondary, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Network Topology", fontSize = 13.sp, color = NgTextSecondary, fontWeight = FontWeight.SemiBold)
+                        Text("Tap node for details", fontSize = 10.sp, color = NgTextMuted)
+                    }
                     Spacer(Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
-                            IspLogoBadge(
-                                code = state.ispInfo.ispCode,
-                                logoUrl = state.ispInfo.logoUrl
-                            )
+                        // 1. ISP (Wi-Fi) au Dunia/Internet (Mobile Data)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { selectedTopologyNode = "ISP" }
+                                .padding(vertical = 4.dp)
+                        ) {
+                            if (isWifiConnected) {
+                                IspLogoBadge(
+                                    code = state.ispInfo.ispCode,
+                                    logoUrl = state.ispInfo.logoUrl
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(CircleShape)
+                                        .background(NgQualityExcellent.copy(alpha = 0.16f))
+                                        .border(1.5.dp, NgQualityExcellent, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Public, contentDescription = "Internet", tint = NgQualityExcellent, modifier = Modifier.size(26.dp))
+                                }
+                            }
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = state.ispInfo.displayName,
+                                text = if (isWifiConnected) state.ispInfo.displayName else "Internet",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = NgTextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text(state.ispInfo.publicIp, fontSize = 10.sp, color = NgTextMuted)
+                            Text(
+                                text = if (isWifiConnected) state.ispInfo.publicIp else state.cellularFactors.carrierName.ifBlank { state.ispInfo.publicIp },
+                                fontSize = 10.sp,
+                                color = NgTextMuted,
+                                maxLines = 1
+                            )
                         }
 
                         Box(
                             modifier = Modifier
-                                .width(28.dp)
+                                .width(if (isWifiConnected) 28.dp else 56.dp)
                                 .height(2.dp)
                                 .background(activeTier.color())
                         )
 
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                        // 2. Router (Inaonekana kwenye Wi-Fi pekee)
+                        if (isWifiConnected) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { selectedTopologyNode = "ROUTER" }
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(NgElevated)
+                                        .border(1.dp, NgBorder, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Router, contentDescription = "Router", tint = NgTextPrimary)
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text("Router", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
+                                Text(state.wifiFactors.gatewayIp, fontSize = 10.sp, color = NgTextMuted)
+                            }
+
                             Box(
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(NgElevated)
-                                    .border(1.dp, NgBorder, CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.Router, contentDescription = "Router", tint = NgTextPrimary)
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Text("Router", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
-                            Text(state.wifiFactors.gatewayIp, fontSize = 10.sp, color = NgTextMuted)
+                                    .width(28.dp)
+                                    .height(2.dp)
+                                    .background(NgQualityGood)
+                            )
                         }
 
-                        Box(
+                        // 3. This Phone
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .width(28.dp)
-                                .height(2.dp)
-                                .background(NgQualityGood)
-                        )
-
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { selectedTopologyNode = "PHONE" }
+                                .padding(vertical = 4.dp)
+                        ) {
                             Box(
                                 modifier = Modifier
                                     .size(44.dp)
@@ -151,8 +218,19 @@ fun OverviewScreen(
                                 Icon(Icons.Default.Smartphone, contentDescription = "Phone", tint = NgTextPrimary)
                             }
                             Spacer(Modifier.height(6.dp))
-                            Text("This Phone", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
-                            Text(state.wifiFactors.localIp, fontSize = 10.sp, color = NgTextMuted)
+                            Text(
+                                text = Build.MODEL ?: "This Phone",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = NgTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (isWifiConnected) state.wifiFactors.localIp else state.cellularFactors.networkType,
+                                fontSize = 10.sp,
+                                color = NgTextMuted
+                            )
                         }
                     }
                 }
@@ -269,6 +347,65 @@ fun OverviewScreen(
             }
         }
     }
+
+    // Topology Node Details Dialog
+    selectedTopologyNode?.let { node ->
+        TopologyNodeDetailsDialog(
+            nodeType = node,
+            isWifi = isWifiConnected,
+            state = state,
+            onDismiss = { selectedTopologyNode = null }
+        )
+    }
+}
+
+@Composable
+private fun TopologyNodeDetailsDialog(
+    nodeType: String,
+    isWifi: Boolean,
+    state: NetGridUiState,
+    onDismiss: () -> Unit
+) {
+    val title = when (nodeType) {
+        "ISP" -> if (isWifi) "ISP Provider Details" else "Internet / Cellular Details"
+        "ROUTER" -> "Router / Gateway Details"
+        else -> "This Phone Details"
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = NgSurface,
+        title = { Text(title, color = NgTextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                when (nodeType) {
+                    "ISP" -> {
+                        FactorRow("Provider", state.ispInfo.displayName.ifBlank { state.cellularFactors.carrierName }, NgTextPrimary)
+                        FactorRow("Public IP", state.ispInfo.publicIp.ifBlank { "--" }, NgQualityExcellent)
+                        FactorRow("Status", if (state.ispInfo.isOnline) "Online" else "Offline", if (state.ispInfo.isOnline) NgQualityGood else NgQualityPoor)
+                        FactorRow("Connection", if (isWifi) "Wi-Fi Broadband" else "Mobile Data (${state.cellularFactors.networkType})", NgTextSecondary)
+                    }
+                    "ROUTER" -> {
+                        FactorRow("SSID", state.wifiFactors.ssid, NgTextPrimary)
+                        FactorRow("Gateway IP", state.wifiFactors.gatewayIp, NgQualityExcellent)
+                        FactorRow("Band", state.wifiFactors.band, NgQualityGood)
+                        FactorRow("Link Speed", "${state.wifiFactors.linkSpeedMbps} Mbps", NgTextPrimary)
+                        FactorRow("Signal", "${state.wifiFactors.rssiDbm} dBm", NgQualityFair)
+                    }
+                    else -> {
+                        FactorRow("Device", "${Build.MANUFACTURER} ${Build.MODEL}", NgTextPrimary)
+                        FactorRow("Android", "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})", NgTextSecondary)
+                        FactorRow("Local IP", if (isWifi) state.wifiFactors.localIp else "Cellular NAT", NgQualityExcellent)
+                        FactorRow("Active Mode", if (isWifi) "Wi-Fi" else state.cellularFactors.networkType, NgQualityGood)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = NgQualityExcellent, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
 }
 
 @Composable
@@ -343,11 +480,51 @@ fun DevicesScreen(
     onUnblock: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var search by remember { mutableStateOf("") }
     var statusFilter by remember { mutableStateOf("All") }
+    var unifiedDevices by remember { mutableStateOf(NetGridSessionCache.lanDevices) }
+    var isUnifiedScanning by remember { mutableStateOf(false) }
+    var selectedDevice by remember { mutableStateOf<LanDevice?>(null) }
+    var renameTick by remember { mutableIntStateOf(0) }
 
-    val filtered = remember(state.devices, search, statusFilter) {
-        state.devices.filter { d ->
+    fun runScan() {
+        onRefresh()
+        if (!isUnifiedScanning) {
+            scope.launch {
+                isUnifiedScanning = true
+                try {
+                    unifiedDevices = DeviceIdentificationEngine.runUnifiedScan(
+                        context = context,
+                        gatewayIp = state.wifiFactors.gatewayIp,
+                        localIp = state.wifiFactors.localIp,
+                        localDeviceLabel = Build.MODEL ?: "This Phone"
+                    )
+                } finally {
+                    isUnifiedScanning = false
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(state.wifiFactors.localIp) {
+        if (!NetGridSessionCache.hasScannedOnce && state.wifiFactors.localIp.contains(".")) {
+            runScan()
+        }
+    }
+
+    val merged = remember(unifiedDevices, state.devices, renameTick) {
+        val byIp = LinkedHashMap<String, LanDevice>()
+        state.devices.forEach { byIp[it.ip] = it }
+        unifiedDevices.forEach { byIp[it.ip] = it }
+        byIp.values.map { d ->
+            val custom = getCustomDeviceName(context, d.ip)
+            if (!custom.isNullOrBlank()) d.copy(name = custom) else d
+        }.sortedBy { it.ip.substringAfterLast(".").toIntOrNull() ?: 999 }
+    }
+
+    val filtered = remember(merged, search, statusFilter) {
+        merged.filter { d ->
             val matchesSearch = search.isBlank() ||
                 d.name.contains(search, ignoreCase = true) ||
                 d.ip.contains(search, ignoreCase = true) ||
@@ -366,6 +543,8 @@ fun DevicesScreen(
         }
     }
 
+    val scanningNow = isUnifiedScanning || state.isScanningLan
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -380,18 +559,18 @@ fun DevicesScreen(
             Column {
                 Text("Devices", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
                 Text(
-                    text = if (state.isScanningLan) "Scanning local Wi-Fi..."
-                    else "${state.devices.size} discovered • ${if (state.isPaired) state.defaultBlockMode else "Local Wi-Fi Scan"}",
+                    text = if (scanningNow) "Identifying Wi-Fi devices (mDNS, UPnP, NetBIOS)..."
+                    else "${merged.size} discovered • ${if (state.isPaired) state.defaultBlockMode else "Unified Scan"}",
                     fontSize = 12.sp,
                     color = NgTextSecondary
                 )
             }
-            IconButton(onClick = onRefresh, enabled = !state.isScanningLan) {
+            IconButton(onClick = { runScan() }, enabled = !scanningNow) {
                 Icon(Icons.Default.Refresh, contentDescription = "Scan", tint = NgQualityExcellent)
             }
         }
 
-        if (state.isScanningLan) {
+        if (scanningNow) {
             Spacer(Modifier.height(6.dp))
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
@@ -429,17 +608,18 @@ fun DevicesScreen(
         if (filtered.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    text = if (state.isScanningLan) "Scanning your Wi-Fi network..." else "No devices found. Tap Refresh to scan Wi-Fi.",
+                    text = if (scanningNow) "Scanning your Wi-Fi network..." else "No devices found. Tap Refresh to scan Wi-Fi.",
                     color = NgTextSecondary,
                     fontSize = 14.sp
                 )
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(filtered, key = { it.mac }) { device ->
+                items(filtered, key = { it.ip }) { device ->
                     DeviceCard(
                         device = device,
                         isPaired = state.isPaired,
+                        onCardClick = { selectedDevice = device },
                         onBlock = {
                             if (state.isPaired) onBlock(device.mac) else openRouterAdmin()
                         },
@@ -451,15 +631,29 @@ fun DevicesScreen(
             }
         }
     }
+
+    selectedDevice?.let { dev ->
+        DeviceDetailsDialog(
+            device = dev,
+            onDismiss = { selectedDevice = null },
+            onRename = { newName ->
+                saveCustomDeviceName(context, dev.ip, newName)
+                renameTick++
+                selectedDevice = dev.copy(name = newName)
+            }
+        )
+    }
 }
 
 @Composable
 private fun DeviceCard(
     device: LanDevice,
     isPaired: Boolean,
+    onCardClick: () -> Unit,
     onBlock: () -> Unit,
     onUnblock: () -> Unit
 ) {
+    val meta = DeviceIdentityRegistry.metadataByIp[device.ip]
     val statusColor = when (device.status.lowercase()) {
         "online" -> NgQualityGood
         "limited" -> NgQualityFair
@@ -468,6 +662,7 @@ private fun DeviceCard(
     }
 
     Card(
+        modifier = Modifier.fillMaxWidth().clickable { onCardClick() },
         colors = CardDefaults.cardColors(containerColor = NgSurface),
         border = BorderStroke(1.dp, NgBorder),
         shape = RoundedCornerShape(12.dp)
@@ -481,7 +676,12 @@ private fun DeviceCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(device.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = NgTextPrimary)
                     Text("${device.ip} • ${device.mac}", fontSize = 11.sp, color = NgTextMuted)
-                    Text("First seen: ${device.firstSeenUtc}", fontSize = 11.sp, color = NgTextSecondary)
+                    val subtitle = buildString {
+                        append(meta?.category ?: device.type)
+                        meta?.manufacturer?.let { append(" • $it") }
+                        meta?.confidence?.let { append(" • ${it.label}") }
+                    }
+                    Text(subtitle, fontSize = 11.sp, color = NgTextSecondary)
                 }
                 Box(
                     modifier = Modifier
@@ -518,6 +718,66 @@ private fun DeviceCard(
                         fontWeight = FontWeight.Bold
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceDetailsDialog(
+    device: LanDevice,
+    onDismiss: () -> Unit,
+    onRename: (String) -> Unit
+) {
+    val meta = DeviceIdentityRegistry.metadataByIp[device.ip]
+    var nameInput by remember(device.name) { mutableStateOf(device.name) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = NgSurface),
+            border = BorderStroke(1.dp, NgBorder),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Device Details", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = NgTextPrimary)
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = NgTextSecondary)
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { nameInput = it },
+                        label = { Text("Device Name", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { onRename(nameInput) },
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(NgQualityExcellent)
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = "Save", tint = Color.White)
+                    }
+                }
+
+                HorizontalDivider(color = NgBorder.copy(alpha = 0.5f))
+                FactorRow("IP Address", device.ip, NgQualityExcellent)
+                FactorRow("MAC Address", meta?.macAddress ?: device.mac, NgTextPrimary)
+                FactorRow("Hostname", meta?.hostname ?: "Unavailable", NgTextSecondary)
+                FactorRow("Manufacturer", meta?.manufacturer ?: "Unknown", NgTextPrimary)
+                FactorRow("Category", meta?.category ?: device.type, NgQualityGood)
+                FactorRow("Confidence", meta?.confidence?.label ?: "Low", NgQualityFair)
+                FactorRow(
+                    "Discovery",
+                    meta?.discoveryMethods?.joinToString(", ")?.ifBlank { "LAN Sweep" } ?: "LAN Sweep",
+                    NgTextSecondary
+                )
             }
         }
     }
